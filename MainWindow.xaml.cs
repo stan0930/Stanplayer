@@ -115,6 +115,7 @@ public partial class MainWindow : Window
     private void OpenVideo(string path, long? startTime = null)
     {
         clickTimer.Stop();
+        ResetPlaybackFeedback();
         HidePreview();
         if (Timeline.IsMouseCaptured)
             Timeline.ReleaseMouseCapture();
@@ -150,6 +151,7 @@ public partial class MainWindow : Window
 
     private void ShowPlaybackError()
     {
+        ResetPlaybackFeedback();
         mediaGeneration++;
         currentPath = null;
         ResetPreviewIndex();
@@ -273,13 +275,18 @@ public partial class MainWindow : Window
     {
         if (currentPath is null)
             return;
-        if (ended || player.State == VLCState.Ended)
+        var state = player.State;
+        if (ended || state == VLCState.Ended)
         {
             OpenVideo(currentPath);
+            if (currentPath is not null)
+                ShowPlaybackFeedback(paused: false);
         }
-        else
+        else if (state is VLCState.Playing or VLCState.Paused)
         {
-            player.SetPause(player.IsPlaying);
+            bool pause = state == VLCState.Playing;
+            player.SetPause(pause);
+            ShowPlaybackFeedback(pause);
             RevealControls();
             RefreshControls();
         }
@@ -321,6 +328,12 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+
+        if ((SpeedSlider.IsKeyboardFocusWithin &&
+             e.Key is Key.Left or Key.Right or Key.Up or Key.Down) ||
+            (settingsPage != SettingsPage.Closed && e.OriginalSource is System.Windows.Controls.Primitives.ButtonBase &&
+             e.Key == Key.Space))
+            return;
 
         if (currentPath is null || Keyboard.Modifiers != ModifierKeys.None)
             return;
@@ -374,8 +387,26 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void SeekBy(long milliseconds) =>
-        SeekTo(Math.Max(0, ended ? player.Length : player.Time) + milliseconds);
+    private void SeekBy(long milliseconds)
+    {
+        long length = player.Length;
+        if (length <= 0 || !player.IsSeekable || currentPath is null)
+            return;
+
+        long position = Math.Clamp(ended ? length : player.Time, 0, length - 1);
+        if (lastKeyboardSeekTarget is long previous &&
+            Environment.TickCount64 - lastKeyboardSeekTime < 220 &&
+            Math.Abs(previous - position) >= 1000)
+            position = Math.Clamp(previous, 0, length - 1);
+
+        long target = Math.Clamp(position + milliseconds, 0, length - 1);
+        if (target == position)
+            return;
+
+        SeekTo(target);
+        if (currentPath is not null)
+            ShowSeekFeedback(target - position, target);
+    }
 
     private void SeekTo(long milliseconds)
     {
@@ -421,7 +452,10 @@ public partial class MainWindow : Window
         scrubbing = false;
         Timeline.ReleaseMouseCapture();
         if (canSeek)
+        {
+            ResetPlaybackFeedback();
             SeekTo(time);
+        }
         if (!Timeline.IsMouseOver)
             HidePreview();
         RefreshControls();

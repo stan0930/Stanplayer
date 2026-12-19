@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using LibVLCSharp.Shared;
 using LibVLCSharp.Shared.Structures;
@@ -14,7 +15,6 @@ public partial class MainWindow
 {
     private enum SettingsPage { Closed, Main, Speed, Captions }
 
-    private static readonly float[] PlaybackSpeeds = [0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f];
     private static readonly Geometry AutoPlayOn = Geometry.Parse("M1,0 L8,4 L1,8 Z");
     private static readonly Geometry AutoPlayOff = Geometry.Parse("M1,0 H3 V8 H1 Z M5,0 H7 V8 H5 Z");
     private static readonly Duration ControlAnimation = TimeSpan.FromMilliseconds(120);
@@ -272,25 +272,30 @@ public partial class MainWindow
         if (settingsPage == page)
             return;
 
-        bool wasOpen = settingsPage != SettingsPage.Closed;
-        settingsPage = page;
+        SettingsPage previousPage = settingsPage;
+        bool wasOpen = previousPage != SettingsPage.Closed;
         bool open = page != SettingsPage.Closed;
+        double previousHeight = SettingsPanel.ActualHeight;
+        double direction = page == SettingsPage.Main ? -1 : 1;
+        BitmapSource? previous = wasOpen && open ? CaptureSettingsPage() : null;
+        StopSettingsTransition();
+
+        settingsPage = page;
         if (open != wasOpen)
         {
             SettingsRotation.BeginAnimation(RotateTransform.AngleProperty,
                 new DoubleAnimation(open ? 45 : 0, ControlAnimation));
             SettingsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             if (open)
-            {
-                SettingsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0.45, 1, ControlAnimation));
                 HidePreview();
-            }
         }
+        SpeedControls.Visibility = page == SettingsPage.Speed ? Visibility.Visible : Visibility.Collapsed;
         if (open)
         {
             PopulateSettings();
             SettingsScroll.ScrollToTop();
-            (SettingsItems.Children[0] as Button)?.Focus();
+            SettingsPanel.Focus();
+            AnimateSettingsPage(previous, previousHeight, direction);
         }
         else if (wasOpen && ControlBar.IsVisible)
         {
@@ -298,6 +303,75 @@ public partial class MainWindow
         }
         if (currentPath is not null)
             RevealControls();
+    }
+
+    private BitmapSource? CaptureSettingsPage()
+    {
+        if (SettingsScroll.ActualWidth < 1 || SettingsScroll.ActualHeight < 1)
+            return null;
+
+        var dpi = VisualTreeHelper.GetDpi(SettingsScroll);
+        var snapshot = new RenderTargetBitmap((int)Math.Ceiling(SettingsScroll.ActualWidth * dpi.DpiScaleX),
+            (int)Math.Ceiling(SettingsScroll.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY,
+            PixelFormats.Pbgra32);
+        var visual = new DrawingVisual();
+        using (var drawing = visual.RenderOpen())
+        {
+            var area = new Rect(SettingsScroll.RenderSize);
+            var brush = new VisualBrush(SettingsScroll) { Viewbox = area, ViewboxUnits = BrushMappingMode.Absolute };
+            drawing.DrawRectangle(brush, null, area);
+        }
+        snapshot.Render(visual);
+        snapshot.Freeze();
+        return snapshot;
+    }
+
+    private void AnimateSettingsPage(BitmapSource? previous, double previousHeight, double direction)
+    {
+        var duration = TimeSpan.FromMilliseconds(220);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        if (previous is null)
+        {
+            SettingsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = ease });
+            SettingsSlide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(7, 0, duration) { EasingFunction = ease });
+            return;
+        }
+
+        Thickness padding = SettingsPanel.Padding;
+        SettingsContent.Measure(new Size(SettingsPanel.Width - padding.Left - padding.Right, double.PositiveInfinity));
+        double nextHeight = Math.Min(SettingsPanel.MaxHeight, SettingsContent.DesiredSize.Height + padding.Top + padding.Bottom);
+        SettingsOutgoing.Source = previous;
+        SettingsOutgoing.Visibility = Visibility.Visible;
+        SettingsScroll.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration) { EasingFunction = ease });
+        SettingsSlide.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(direction * 22, 0, duration) { EasingFunction = ease });
+        SettingsOutgoingSlide.BeginAnimation(TranslateTransform.XProperty,
+            new DoubleAnimation(0, direction * -21, duration) { EasingFunction = ease });
+        SettingsOutgoing.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(160))
+        {
+            EasingFunction = ease
+        });
+        var height = new DoubleAnimation(previousHeight, nextHeight, duration) { EasingFunction = ease };
+        height.Completed += (_, _) =>
+        {
+            SettingsPanel.BeginAnimation(HeightProperty, null);
+            SettingsOutgoing.Visibility = Visibility.Collapsed;
+            SettingsOutgoing.Source = null;
+        };
+        SettingsPanel.BeginAnimation(HeightProperty, height);
+    }
+
+    private void StopSettingsTransition()
+    {
+        SettingsPanel.BeginAnimation(HeightProperty, null);
+        SettingsPanel.BeginAnimation(OpacityProperty, null);
+        SettingsScroll.BeginAnimation(OpacityProperty, null);
+        SettingsSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        SettingsSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        SettingsOutgoing.BeginAnimation(OpacityProperty, null);
+        SettingsOutgoingSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        SettingsOutgoing.Visibility = Visibility.Collapsed;
+        SettingsOutgoing.Source = null;
     }
 
     private void PopulateSettings()
@@ -314,15 +388,7 @@ public partial class MainWindow
                 break;
             case SettingsPage.Speed:
                 AddSettingsRow("‹  播放速度", "", () => SetSettingsPage(SettingsPage.Main));
-                foreach (float speed in PlaybackSpeeds)
-                {
-                    string label = speed == 1 ? "正常" : $"{speed:0.##}×";
-                    AddSettingsRow(label, Math.Abs(player.Rate - speed) < 0.01 ? "✓" : "", () =>
-                    {
-                        player.SetRate(speed);
-                        SetSettingsPage(SettingsPage.Main);
-                    });
-                }
+                SyncSpeedControls(player.Rate);
                 break;
             case SettingsPage.Captions:
                 AddSettingsRow("‹  字幕", "", () => SetSettingsPage(SettingsPage.Main));
