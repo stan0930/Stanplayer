@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Shell;
 using LibVLCSharp.Shared;
 using LibVLCSharp.Shared.Structures;
 
@@ -46,6 +47,7 @@ public partial class MainWindow
         MaximizeButton.ToolTip = label;
         AutomationProperties.SetName(MaximizeButton, label);
         Video.Margin = fullScreen || maximized ? new Thickness(0) : new Thickness(6, 0, 6, 6);
+        WindowChrome.GetWindowChrome(this).CornerRadius = new CornerRadius(fullScreen || maximized ? 0 : WindowCornerRadius);
     }
 
     private void OnVolumeHoverChanged(object sender, MouseEventArgs e) => UpdateVolumeReveal();

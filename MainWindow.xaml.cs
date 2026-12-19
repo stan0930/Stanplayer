@@ -16,6 +16,8 @@ namespace Play;
 
 public partial class MainWindow : Window
 {
+    private const double WindowCornerRadius = 7;
+
     private static readonly Geometry PlayGlyph = Geometry.Parse("M4,1 L19,10 L4,19 Z");
     private static readonly Geometry PauseGlyph = Geometry.Parse("M3,1 H8 V19 H3 Z M12,1 H17 V19 H12 Z");
     private static readonly Geometry VolumeGlyph = Geometry.Parse(
@@ -29,6 +31,7 @@ public partial class MainWindow : Window
 
     private readonly LibVLC libVlc;
     private readonly VlcMediaPlayer player;
+    private readonly VideoSurface videoSurface;
     private readonly FrameExtractor frameExtractor = new();
     private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly DispatcherTimer hideTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
@@ -43,6 +46,7 @@ public partial class MainWindow : Window
     private bool fullScreen;
     private bool ended;
     private bool playbackStarted;
+    private bool videoAspectKnown;
     private DateTime openDeadline;
     private long? seekAfterOpening;
     private WindowState previousWindowState;
@@ -61,7 +65,7 @@ public partial class MainWindow : Window
             EnableMouseInput = false,
             EnableKeyInput = false
         };
-        Video.MediaPlayer = player;
+        videoSurface = new VideoSurface(VideoImage, player);
         refreshTimer.Tick += (_, _) => RefreshControls();
         hideTimer.Tick += (_, _) => HideControlsWhenIdle();
         clickTimer.Interval = TimeSpan.FromMilliseconds(NativeMethods.GetDoubleClickTime());
@@ -110,15 +114,16 @@ public partial class MainWindow : Window
             Timeline.ReleaseMouseCapture();
         previewCache.Clear();
         previewCacheOrder.Clear();
-        if (currentPath is not null || player.State == VLCState.Error)
-            player.Stop();
+        player.Stop();
 
+        videoSurface.Clear();
         mediaGeneration++;
         SetSettingsPage(SettingsPage.Closed);
         ResetCaptionTracks();
         currentPath = path;
         ended = false;
         playbackStarted = false;
+        videoAspectKnown = false;
         openDeadline = DateTime.UtcNow.AddSeconds(6);
         seekAfterOpening = startTime;
         lastPointer = null;
@@ -142,6 +147,8 @@ public partial class MainWindow : Window
     {
         mediaGeneration++;
         currentPath = null;
+        player.Stop();
+        videoSurface.Clear();
         SetSettingsPage(SettingsPage.Closed);
         ResetCaptionTracks();
         FileNameText.Text = "";
@@ -177,7 +184,10 @@ public partial class MainWindow : Window
         }
 
         if (state is VLCState.Playing or VLCState.Paused)
+        {
+            RefreshVideoAspect();
             RefreshCaptionTracks();
+        }
 
         if (state == VLCState.Ended && !ended)
         {
@@ -198,6 +208,34 @@ public partial class MainWindow : Window
 
         RefreshTimeline();
         UpdateCaptionText();
+    }
+
+    private void RefreshVideoAspect()
+    {
+        if (videoAspectKnown || player.VideoTrack < 0)
+            return;
+
+        using var media = player.Media;
+        if (media is null)
+            return;
+
+        foreach (var track in media.Tracks)
+        {
+            if (track.TrackType != TrackType.Video || track.Id != player.VideoTrack)
+                continue;
+
+            var video = track.Data.Video;
+            if (video.SarNum > 0 && video.SarDen > 0)
+            {
+                double aspect = (double)video.SarNum / video.SarDen;
+                if (video.Orientation is VideoOrientation.LeftTop or VideoOrientation.LeftBottom or
+                    VideoOrientation.RightTop or VideoOrientation.RightBottom)
+                    aspect = 1 / aspect;
+                videoSurface.SetPixelAspect(aspect);
+            }
+            videoAspectKnown = true;
+            return;
+        }
     }
 
     private void RefreshTimeline()
@@ -616,7 +654,7 @@ public partial class MainWindow : Window
         CancelPreview();
         CancelCaptionRequest();
         player.Stop();
-        Video.Dispose();
+        videoSurface.Detach();
         player.Dispose();
         libVlc.Dispose();
         base.OnClosed(e);
