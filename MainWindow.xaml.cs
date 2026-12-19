@@ -38,9 +38,15 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer clickTimer = new();
     private readonly Dictionary<long, BitmapSource> previewCache = new();
     private readonly Queue<long> previewCacheOrder = new();
-    private CancellationTokenSource? previewCancellation;
+    private CancellationTokenSource? previewIndexCancellation;
+    private PreviewIndex? previewIndex;
+    private BitmapSource? exactPreview;
+    private long previewLength;
+    private long previewPosition = -1;
+    private long lastPreviewMotion;
+    private long lastExactAttempt = -1;
+    private CancellationTokenSource? exactPreviewRequest;
     private string? currentPath;
-    private long previewKey = -1;
     private bool scrubbing;
     private long scrubTime;
     private bool fullScreen;
@@ -112,8 +118,7 @@ public partial class MainWindow : Window
         HidePreview();
         if (Timeline.IsMouseCaptured)
             Timeline.ReleaseMouseCapture();
-        previewCache.Clear();
-        previewCacheOrder.Clear();
+        ResetPreviewIndex();
         player.Stop();
 
         videoSurface.Clear();
@@ -147,6 +152,7 @@ public partial class MainWindow : Window
     {
         mediaGeneration++;
         currentPath = null;
+        ResetPreviewIndex();
         player.Stop();
         videoSurface.Clear();
         SetSettingsPage(SettingsPage.Closed);
@@ -208,6 +214,7 @@ public partial class MainWindow : Window
 
         RefreshTimeline();
         UpdateCaptionText();
+        RefreshPreview();
     }
 
     private void RefreshVideoAspect()
@@ -451,76 +458,147 @@ public partial class MainWindow : Window
         double playerX = Timeline.TranslatePoint(new Point(x, 0), PreviewLayer).X;
         Canvas.SetLeft(PreviewCard, Math.Clamp(playerX - PreviewCard.Width / 2,
             8, Math.Max(8, PreviewLayer.ActualWidth - PreviewCard.Width - 8)));
+        if (!PreviewCard.IsVisible)
+            PreviewUnavailable.Visibility = frameExtractor.IsAvailable ? Visibility.Collapsed : Visibility.Visible;
         PreviewCard.Visibility = Visibility.Visible;
 
         long frameTime = Math.Min(time, Math.Max(0, length - 1));
-        if (previewKey == frameTime)
-            return true;
-
-        CancelPreview();
-        previewKey = frameTime;
-        PreviewImage.Source = null;
-        PreviewUnavailable.Visibility = frameExtractor.IsAvailable ? Visibility.Collapsed : Visibility.Visible;
-        if (previewCache.TryGetValue(frameTime, out var cached))
-            PreviewImage.Source = cached;
-        else if (frameExtractor.IsAvailable)
-            _ = LoadPreviewAsync(currentPath, frameTime, length);
+        if (previewPosition != frameTime)
+        {
+            previewPosition = frameTime;
+            lastPreviewMotion = Environment.TickCount64;
+            exactPreview = null;
+            PreviewImage.Source = null;
+            PreviewUnavailable.Visibility = frameExtractor.IsAvailable ? Visibility.Collapsed : Visibility.Visible;
+            lastExactAttempt = -1;
+        }
+        RefreshPreview();
         return true;
     }
 
-    private async Task LoadPreviewAsync(string path, long time, long length)
+    private void RefreshPreview()
     {
-        using var cancellation = new CancellationTokenSource();
-        previewCancellation = cancellation;
+        if (!frameExtractor.IsAvailable || currentPath is null)
+            return;
+
+        long length = player.Length;
+        if (previewLength == 0 && length > 0 && player.IsSeekable)
+        {
+            previewLength = length;
+            var index = new PreviewIndex();
+            previewIndex = index;
+            _ = PreparePreviewAsync(currentPath, length, index);
+        }
+
+        if (previewPosition < 0 || !PreviewCard.IsVisible)
+            return;
+
+        long interval = Math.Max(750, length / (PreviewIndex.MaxFrames - 1));
+        BitmapSource? frame = exactPreview;
+        if (frame is null && !previewCache.TryGetValue(previewPosition, out frame))
+            frame = previewIndex?.FindFrame(previewPosition, Math.Max(5000, interval * 2));
+
+        if (frame is not null)
+        {
+            PreviewImage.Source = frame;
+            PreviewUnavailable.Visibility = Visibility.Collapsed;
+        }
+
+        if (exactPreviewRequest is not null || exactPreview is not null || previewCache.ContainsKey(previewPosition) ||
+            lastExactAttempt == previewPosition)
+            return;
+
+        long idleTime = Environment.TickCount64 - lastPreviewMotion;
+        if (idleTime >= (frame is null ? 45 : 300))
+            _ = LoadPreviewAsync(currentPath, previewPosition, length, mediaGeneration);
+    }
+
+    private async Task PreparePreviewAsync(string path, long length, PreviewIndex index)
+    {
+        using var request = new CancellationTokenSource();
+        previewIndexCancellation = request;
         try
         {
-            await Task.Delay(90, cancellation.Token);
-            BitmapSource? frame = await frameExtractor.ReadAsync(path, time, cancellation.Token);
-            if (frame is null && time > 0 && length - time < 1000)
-                frame = await frameExtractor.ReadAsync(path, Math.Max(0, length - 1000), cancellation.Token);
-            if (cancellation.IsCancellationRequested)
+            await Task.Run(() => frameExtractor.PrepareAsync(path, length, index, request.Token));
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or
+                                      InvalidOperationException or NotSupportedException)
+        {
+        }
+        finally
+        {
+            if (previewIndexCancellation == request)
+                previewIndexCancellation = null;
+        }
+    }
+
+    private async Task LoadPreviewAsync(string path, long time, long length, int generation)
+    {
+        using var request = new CancellationTokenSource();
+        exactPreviewRequest = request;
+        lastExactAttempt = time;
+        try
+        {
+            BitmapSource? frame = await Task.Run(() => frameExtractor.ReadAsync(path, time, request.Token));
+            if (frame is null && length - time < 1000 && time > 0 && generation == mediaGeneration)
+                frame = await Task.Run(() => frameExtractor.ReadAsync(path, Math.Max(0, length - 1000), request.Token));
+            if (request.IsCancellationRequested || generation != mediaGeneration)
                 return;
-            if (frame is null)
+            if (frame is not null)
+            {
+                const int cacheCapacity = 96;
+                if (previewCache.Count >= cacheCapacity)
+                    previewCache.Remove(previewCacheOrder.Dequeue());
+                previewCache[time] = frame;
+                previewCacheOrder.Enqueue(time);
+                if (previewPosition == time)
+                    exactPreview = frame;
+            }
+            else if (previewPosition == time && PreviewImage.Source is null)
             {
                 PreviewUnavailable.Visibility = Visibility.Visible;
-                return;
             }
-
-            const int cacheCapacity = 96;
-            if (previewCache.Count >= cacheCapacity)
-                previewCache.Remove(previewCacheOrder.Dequeue());
-            previewCache.Add(time, frame);
-            previewCacheOrder.Enqueue(time);
-            PreviewImage.Source = frame;
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
         {
         }
-        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or
-                                   NotSupportedException or FileFormatException)
+        catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or
+                                      InvalidOperationException or NotSupportedException or FileFormatException)
         {
-            if (!cancellation.IsCancellationRequested)
+            if (generation == mediaGeneration && previewPosition == time && PreviewImage.Source is null)
                 PreviewUnavailable.Visibility = Visibility.Visible;
         }
         finally
         {
-            if (previewCancellation == cancellation)
-                previewCancellation = null;
+            if (exactPreviewRequest == request)
+                exactPreviewRequest = null;
+            if (generation == mediaGeneration)
+                RefreshPreview();
         }
     }
 
-    private void CancelPreview()
+    private void ResetPreviewIndex()
     {
-        previewCancellation?.Cancel();
-        previewCancellation = null;
+        exactPreviewRequest?.Cancel();
+        previewIndexCancellation?.Cancel();
+        previewIndexCancellation = null;
+        previewIndex = null;
+        previewLength = 0;
+        previewCache.Clear();
+        previewCacheOrder.Clear();
     }
 
     private void HidePreview()
     {
-        CancelPreview();
-        previewKey = -1;
+        previewPosition = -1;
+        lastExactAttempt = -1;
+        exactPreview = null;
         PreviewCard.Visibility = Visibility.Collapsed;
         PreviewImage.Source = null;
+        PreviewUnavailable.Visibility = frameExtractor.IsAvailable ? Visibility.Collapsed : Visibility.Visible;
         HoverTrack.ScaleX = 0;
         SeekDot.Visibility = PlayedTrack.ScaleX > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -651,7 +729,7 @@ public partial class MainWindow : Window
         refreshTimer.Stop();
         hideTimer.Stop();
         clickTimer.Stop();
-        CancelPreview();
+        ResetPreviewIndex();
         CancelCaptionRequest();
         player.Stop();
         videoSurface.Detach();

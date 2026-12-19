@@ -243,7 +243,7 @@ public partial class MainWindow
     private void OnOverlaySizeChanged(object sender, SizeChangedEventArgs e)
     {
         CaptionText.FontSize = Math.Clamp(e.NewSize.Height * 0.036, 14, 28);
-        SettingsPanel.MaxHeight = Math.Min(242, Math.Max(48, e.NewSize.Height - 80));
+        SettingsPanel.MaxHeight = Math.Min(306, Math.Max(48, e.NewSize.Height - 80));
 
         bool compact = e.NewSize.Width < 420;
         double buttonWidth = compact ? 30 : 36;
@@ -255,6 +255,7 @@ public partial class MainWindow
         AutoPlayButton.Width = compact ? 34 : 41;
 
         double sliderWidth = compact ? 46 : 73;
+        OpenButton.Padding = compact ? new Thickness(5, 0, 5, 0) : new Thickness(9, 0, 9, 0);
         if (VolumeSlider.Width != sliderWidth)
         {
             VolumeSlider.Width = sliderWidth;
