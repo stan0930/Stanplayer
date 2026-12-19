@@ -1,9 +1,9 @@
-using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Shell;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -19,13 +19,13 @@ public partial class MainWindow : Window
     private static readonly Geometry PlayGlyph = Geometry.Parse("M4,1 L19,10 L4,19 Z");
     private static readonly Geometry PauseGlyph = Geometry.Parse("M3,1 H8 V19 H3 Z M12,1 H17 V19 H12 Z");
     private static readonly Geometry VolumeGlyph = Geometry.Parse(
-        "M1,7 H5 L10,3 V17 L5,13 H1 Z M13,6 Q18,10 13,14 L12,12.5 Q15.5,10 12,7.5 Z M16,3 Q24,10 16,17 L15,15.5 Q21,10 15,4.5 Z");
+        "M1,8 H5 L11,3 V21 L5,16 H1 Z M13,8 A4,4 0 0 1 13,16 V14 A2,2 0 0 0 13,10 Z M15,4 A8,8 0 0 1 15,20 L14.5,18 A6,6 0 0 0 14.5,6 Z");
     private static readonly Geometry MutedGlyph = Geometry.Parse(
-        "M1,7 H5 L10,3 V17 L5,13 H1 Z M13,6 L16,9 L19,6 L20,7 L17,10 L20,13 L19,14 L16,11 L13,14 L12,13 L15,10 L12,7 Z");
+        "M1,8 H5 L11,3 V21 L5,16 H1 Z M14,8 L18,11 L21,8 L22,9.5 L19.5,12.5 L22,15.5 L21,17 L18,14 L14,17 L13,15.5 L16.5,12.5 L13,9.5 Z");
     private static readonly Geometry EnterFullScreenGlyph = Geometry.Parse(
-        "M0,0 H7 V3 H3 V7 H0 Z M13,0 H20 V7 H17 V3 H13 Z M20,13 V20 H13 V17 H17 V13 Z M7,20 H0 V13 H3 V17 H7 Z");
+        "M0,0 H7 V2 H2 V7 H0 Z M13,0 H20 V7 H18 V2 H13 Z M20,13 V20 H13 V18 H18 V13 Z M7,20 H0 V13 H2 V18 H7 Z");
     private static readonly Geometry ExitFullScreenGlyph = Geometry.Parse(
-        "M4,0 H7 V7 H0 V4 H4 Z M13,0 H16 V4 H20 V7 H13 Z M20,13 V16 H16 V20 H13 V13 Z M7,13 V20 H4 V16 H0 V13 Z");
+        "M5,0 H7 V7 H0 V5 H5 Z M13,0 H15 V5 H20 V7 H13 Z M20,13 V15 H15 V20 H13 V13 Z M7,13 V20 H5 V15 H0 V13 Z");
 
     private readonly LibVLC libVlc;
     private readonly VlcMediaPlayer player;
@@ -53,7 +53,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Core.Initialize();
-        libVlc = new LibVLC("--no-video-title-show");
+        libVlc = new LibVLC("--no-video-title-show", "--no-sub-autodetect-file",
+            "--freetype-color=16777215", "--freetype-background-opacity=154",
+            "--freetype-outline-thickness=1", "--freetype-shadow-opacity=160", "--sub-margin=35");
         player = new VlcMediaPlayer(libVlc)
         {
             EnableMouseInput = false,
@@ -68,6 +70,8 @@ public partial class MainWindow : Window
             clickTimer.Stop();
             TogglePlayback();
         };
+        UpdateAutoPlayButton();
+        StateChanged += (_, _) => UpdateWindowButtons();
         refreshTimer.Start();
     }
 
@@ -76,7 +80,7 @@ public partial class MainWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "打开本地视频",
-            Filter = "常见视频|*.mp4;*.mkv;*.webm;*.mov;*.avi;*.m4v;*.wmv;*.ts;*.m2ts;*.mpg;*.mpeg;*.flv;*.3gp;*.ogv|所有文件|*.*"
+            Filter = VideoFiles.OpenFilter
         };
         if (dialog.ShowDialog(this) == true)
             OpenVideo(dialog.FileName);
@@ -109,6 +113,9 @@ public partial class MainWindow : Window
         if (currentPath is not null || player.State == VLCState.Error)
             player.Stop();
 
+        mediaGeneration++;
+        SetSettingsPage(SettingsPage.Closed);
+        ResetCaptionTracks();
         currentPath = path;
         ended = false;
         playbackStarted = false;
@@ -133,7 +140,10 @@ public partial class MainWindow : Window
 
     private void ShowPlaybackError()
     {
+        mediaGeneration++;
         currentPath = null;
+        SetSettingsPage(SettingsPage.Closed);
+        ResetCaptionTracks();
         FileNameText.Text = "";
         FileNameText.ToolTip = null;
         HidePreview();
@@ -166,9 +176,14 @@ public partial class MainWindow : Window
             SeekTo(startTime);
         }
 
+        if (state is VLCState.Playing or VLCState.Paused)
+            RefreshCaptionTracks();
+
         if (state == VLCState.Ended && !ended)
         {
             ended = true;
+            if (autoPlay)
+                _ = PlayNextAsync(currentPath, mediaGeneration);
             RevealControls();
         }
 
@@ -179,14 +194,32 @@ public partial class MainWindow : Window
         bool muted = player.Mute || VolumeSlider.Value == 0;
         VolumeIcon.Data = muted ? MutedGlyph : VolumeGlyph;
         AutomationProperties.SetName(MuteButton, muted ? "取消静音" : "静音");
-        SpeedButton.Content = $"{player.Rate:0.##}×";
 
+
+        RefreshTimeline();
+        UpdateCaptionText();
+    }
+
+    private void RefreshTimeline()
+    {
         long length = Math.Max(0, player.Length);
         long time = scrubbing ? scrubTime : ended ? length : Math.Max(0, player.Time);
-        TimeText.Text = $"{FormatTime(time)} / {FormatTime(length)}";
+        string label = $"{FormatTime(time)} / {FormatTime(length)}";
+        if (TimeText.Text != label)
+            TimeText.Text = label;
         Timeline.Cursor = player.IsSeekable && length > 0 ? Cursors.Hand : Cursors.Arrow;
-        PlayedTrack.Width = length > 0 ? Timeline.ActualWidth * Math.Clamp((double)time / length, 0, 1) : 0;
-        Canvas.SetLeft(SeekDot, PlayedTrack.Width - SeekDot.Width / 2);
+        double fraction = length > 0 ? Math.Clamp((double)time / length, 0, 1) : 0;
+        PlayedTrack.ScaleX = fraction;
+        Canvas.SetLeft(SeekDot, Timeline.ActualWidth * fraction - SeekDot.Width / 2);
+        SeekDot.Visibility = fraction > 0 || PreviewCard.IsVisible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnTimelineSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (currentPath is not null)
+            RefreshTimeline();
+        if (Timeline.IsMouseOver && (scrubbing || PreviewCard.IsVisible))
+            UpdateTimelinePreview(Mouse.GetPosition(Timeline).X, out _);
     }
 
     private void OnPlayClick(object sender, RoutedEventArgs e) => TogglePlayback();
@@ -230,6 +263,13 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.Escape && settingsPage != SettingsPage.Closed)
+        {
+            SetSettingsPage(SettingsPage.Closed);
+            Overlay.Focus();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && fullScreen && !scrubbing)
         {
             ToggleFullScreen();
@@ -270,6 +310,10 @@ public partial class MainWindow : Window
             case Key.M:
                 if (!e.IsRepeat)
                     ToggleMute();
+                break;
+            case Key.C:
+                if (!e.IsRepeat)
+                    ToggleCaptions();
                 break;
             case Key.F:
                 if (!e.IsRepeat)
@@ -363,7 +407,7 @@ public partial class MainWindow : Window
 
         x = Math.Clamp(x, 0, Timeline.ActualWidth);
         time = (long)(x / Timeline.ActualWidth * length);
-        HoverTrack.Width = x;
+        HoverTrack.ScaleX = x / Timeline.ActualWidth;
         SeekDot.Visibility = Visibility.Visible;
         PreviewTime.Text = FormatTime(time);
         double playerX = Timeline.TranslatePoint(new Point(x, 0), PreviewLayer).X;
@@ -439,8 +483,8 @@ public partial class MainWindow : Window
         previewKey = -1;
         PreviewCard.Visibility = Visibility.Collapsed;
         PreviewImage.Source = null;
-        HoverTrack.Width = 0;
-        SeekDot.Visibility = Visibility.Collapsed;
+        HoverTrack.ScaleX = 0;
+        SeekDot.Visibility = PlayedTrack.ScaleX > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnVolumeChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -466,31 +510,10 @@ public partial class MainWindow : Window
         RefreshControls();
     }
 
-    private void OnSpeedClick(object sender, RoutedEventArgs e)
-    {
-        var menu = SpeedButton.ContextMenu;
-        foreach (MenuItem item in menu.Items)
-            item.IsChecked = Math.Abs(player.Rate - float.Parse((string)item.Tag, CultureInfo.InvariantCulture)) < 0.01;
-        menu.PlacementTarget = SpeedButton;
-        menu.IsOpen = true;
-        RevealControls();
-    }
-
-    private void OnSpeedMenuClosed(object sender, RoutedEventArgs e) => RevealControls();
-
-    private void OnRateClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not MenuItem { Tag: string value } ||
-            !float.TryParse(value, CultureInfo.InvariantCulture, out float rate))
-            return;
-        player.SetRate(rate);
-        RefreshControls();
-    }
-
     private void OnPointerMove(object sender, MouseEventArgs e)
     {
         var point = e.GetPosition(Overlay);
-        if (point == lastPointer)
+        if (point == lastPointer && ControlBar.Visibility == Visibility.Visible)
             return;
         lastPointer = point;
         RevealControls();
@@ -502,7 +525,11 @@ public partial class MainWindow : Window
     {
         if (currentPath is null)
             return;
-        ControlBar.Visibility = Visibility.Visible;
+        if (ControlBar.Visibility != Visibility.Visible)
+        {
+            ControlBar.Visibility = Visibility.Visible;
+            PositionCaptionBox(true);
+        }
         Overlay.Cursor = Cursors.Arrow;
         hideTimer.Stop();
         hideTimer.Start();
@@ -515,19 +542,21 @@ public partial class MainWindow : Window
             hideTimer.Stop();
             return;
         }
-        if (ControlBar.IsMouseOver || scrubbing || SpeedButton.ContextMenu.IsOpen)
+        if (ControlBar.IsMouseOver || scrubbing || settingsPage != SettingsPage.Closed)
             return;
 
         hideTimer.Stop();
         HidePreview();
         ControlBar.Visibility = Visibility.Collapsed;
         Overlay.Cursor = Cursors.None;
+        PositionCaptionBox(false);
     }
 
     private void OnFullScreenClick(object sender, RoutedEventArgs e) => ToggleFullScreen();
 
     private void ToggleFullScreen()
     {
+        SetSettingsPage(SettingsPage.Closed);
         fullScreen = !fullScreen;
         if (fullScreen)
         {
@@ -538,7 +567,9 @@ public partial class MainWindow : Window
             nint handle = new WindowInteropHelper(this).Handle;
             nint monitor = NativeMethods.MonitorFromWindow(handle, 2);
             WindowState = WindowState.Normal;
-            WindowStyle = WindowStyle.None;
+            WindowChrome.GetWindowChrome(this).CaptionHeight = 0;
+            WindowChrome.GetWindowChrome(this).ResizeBorderThickness = new Thickness(0);
+            Video.Margin = new Thickness(0);
             ResizeMode = ResizeMode.NoResize;
             TitleBar.Visibility = Visibility.Collapsed;
             if (!NativeMethods.TryFillMonitor(handle, monitor))
@@ -547,7 +578,8 @@ public partial class MainWindow : Window
         else
         {
             WindowState = WindowState.Normal;
-            WindowStyle = WindowStyle.SingleBorderWindow;
+            WindowChrome.GetWindowChrome(this).CaptionHeight = 36;
+            WindowChrome.GetWindowChrome(this).ResizeBorderThickness = new Thickness(6);
             ResizeMode = ResizeMode.CanResize;
             TitleBar.Visibility = Visibility.Visible;
             Left = previousWindowBounds.Left;
@@ -557,6 +589,7 @@ public partial class MainWindow : Window
             WindowState = previousWindowState;
         }
 
+        UpdateWindowButtons();
         FullScreenIcon.Data = fullScreen ? ExitFullScreenGlyph : EnterFullScreenGlyph;
         string description = fullScreen ? "退出全屏 (F 或 Esc)" : "全屏 (F)";
         FullScreenButton.ToolTip = description;
@@ -576,10 +609,12 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        mediaGeneration++;
         refreshTimer.Stop();
         hideTimer.Stop();
         clickTimer.Stop();
         CancelPreview();
+        CancelCaptionRequest();
         player.Stop();
         Video.Dispose();
         player.Dispose();

@@ -1,0 +1,384 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using LibVLCSharp.Shared;
+using LibVLCSharp.Shared.Structures;
+
+namespace Play;
+
+public partial class MainWindow
+{
+    private enum SettingsPage { Closed, Main, Speed, Captions }
+
+    private static readonly float[] PlaybackSpeeds = [0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f];
+    private static readonly Geometry AutoPlayOn = Geometry.Parse("M1,0 L8,4 L1,8 Z");
+    private static readonly Geometry AutoPlayOff = Geometry.Parse("M1,0 H3 V8 H1 Z M5,0 H7 V8 H5 Z");
+    private static readonly Duration ControlAnimation = TimeSpan.FromMilliseconds(120);
+
+    private SettingsPage settingsPage;
+    private TrackDescription[] captionTracks = [];
+    private int captionTrack = -1;
+    private int lastCaptionTrack = -1;
+    private bool captionTracksDiscovered;
+    private bool captionsWanted;
+    private bool autoPlay;
+    private int mediaGeneration;
+    private bool volumeExpanded;
+    private readonly Dictionary<int, SubtitleText?> captionCache = new();
+    private CancellationTokenSource? captionRequest;
+    private SubtitleText? activeCaptionText;
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeClick(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void UpdateWindowButtons()
+    {
+        bool maximized = WindowState == WindowState.Maximized;
+        MaximizeButton.Content = maximized ? "\uE923" : "\uE922";
+        string label = maximized ? "向下还原" : "最大化";
+        MaximizeButton.ToolTip = label;
+        AutomationProperties.SetName(MaximizeButton, label);
+        Video.Margin = fullScreen || maximized ? new Thickness(0) : new Thickness(6, 0, 6, 6);
+    }
+
+    private void OnVolumeHoverChanged(object sender, MouseEventArgs e) => UpdateVolumeReveal();
+
+    private void OnVolumeStateChanged(object sender, DependencyPropertyChangedEventArgs e) => UpdateVolumeReveal();
+
+    private void UpdateVolumeReveal()
+    {
+        if (VolumeReveal is null || VolumeSlider is null)
+            return;
+
+        bool expand = VolumeGroup.IsMouseOver || VolumeGroup.IsKeyboardFocusWithin || VolumeGroup.IsMouseCaptureWithin;
+        if (volumeExpanded == expand)
+            return;
+
+        volumeExpanded = expand;
+        VolumeSlider.IsEnabled = expand;
+        VolumeReveal.BeginAnimation(WidthProperty, new DoubleAnimation(VolumeReveal.Width, expand ? VolumeSlider.Width + 5 : 0, ControlAnimation)
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+        });
+    }
+
+    private void OnAutoPlayClick(object sender, RoutedEventArgs e)
+    {
+        autoPlay = !autoPlay;
+        UpdateAutoPlayButton();
+        Overlay.Focus();
+        RevealControls();
+        if (autoPlay && ended && currentPath is string path)
+            _ = PlayNextAsync(path, mediaGeneration);
+    }
+
+    private void UpdateAutoPlayButton()
+    {
+        AutoPlayGlyph.Data = autoPlay ? AutoPlayOn : AutoPlayOff;
+        AutoPlayKnob.HorizontalAlignment = autoPlay ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        AutoPlayTrack.Opacity = autoPlay ? 1 : 0.7;
+        string label = autoPlay ? "自动播放已开启" : "自动播放已关闭";
+        AutomationProperties.SetName(AutoPlayButton, label);
+        AutoPlayButton.ToolTip = label;
+    }
+
+    private async Task PlayNextAsync(string path, int generation)
+    {
+        string? next = await Task.Run(() => VideoFiles.FindNext(path));
+        if (next is not null && autoPlay && generation == mediaGeneration && ended &&
+            player.State == VLCState.Ended)
+            OpenVideo(next);
+    }
+
+    private void ResetCaptionTracks()
+    {
+        CancelCaptionRequest();
+        captionCache.Clear();
+        activeCaptionText = null;
+        SetCaptionText("");
+        captionTracks = [];
+        captionTracksDiscovered = false;
+        lastCaptionTrack = -1;
+        captionTrack = -1;
+        UpdateCaptionButton();
+    }
+
+    private void RefreshCaptionTracks()
+    {
+        if (captionTracksDiscovered || player.VideoTrackCount == 0)
+            return;
+
+        var tracks = player.SpuDescription.Where(track => track.Id >= 0).ToArray();
+        if (tracks.Length == 0)
+            return;
+
+        captionTracks = tracks;
+        captionTracksDiscovered = true;
+        lastCaptionTrack = player.Spu >= 0 ? player.Spu : tracks[0].Id;
+        ApplyCaptionTrack(captionsWanted ? lastCaptionTrack : -1);
+    }
+
+    private void OnCaptionsClick(object sender, RoutedEventArgs e) => ToggleCaptions();
+
+    private void ToggleCaptions()
+    {
+        if (captionTracks.Length == 0)
+            return;
+
+        ApplyCaptionTrack(captionTrack >= 0 ? -1 : lastCaptionTrack);
+        Overlay.Focus();
+        RevealControls();
+    }
+
+    private void ApplyCaptionTrack(int id)
+    {
+        CancelCaptionRequest();
+        activeCaptionText = null;
+        SetCaptionText("");
+        if (player.Spu >= 0)
+            player.SetSpu(-1);
+
+        captionTrack = id;
+        captionsWanted = id >= 0;
+        if (captionsWanted && currentPath is string path)
+        {
+            lastCaptionTrack = id;
+            if (captionCache.TryGetValue(id, out var cached))
+                UseCaptionTrack(id, cached);
+            else
+                _ = LoadCaptionTrackAsync(path, id, Array.FindIndex(captionTracks, track => track.Id == id));
+        }
+
+        UpdateCaptionButton();
+        if (settingsPage != SettingsPage.Closed)
+            PopulateSettings();
+    }
+
+    private async Task LoadCaptionTrackAsync(string path, int id, int trackIndex)
+    {
+        using var request = new CancellationTokenSource();
+        captionRequest = request;
+        try
+        {
+            SubtitleText? captions = await SubtitleText.LoadAsync(path, trackIndex, request.Token);
+            if (!request.IsCancellationRequested)
+            {
+                captionCache[id] = captions;
+                UseCaptionTrack(id, captions);
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (captionRequest == request)
+                captionRequest = null;
+        }
+    }
+
+    private void UseCaptionTrack(int id, SubtitleText? captions)
+    {
+        activeCaptionText = captions;
+        if (captions is null)
+            player.SetSpu(id);
+        UpdateCaptionText();
+    }
+
+    private void CancelCaptionRequest()
+    {
+        captionRequest?.Cancel();
+        captionRequest = null;
+    }
+
+    private void UpdateCaptionText()
+    {
+        SetCaptionText(ended || activeCaptionText is null ? "" : activeCaptionText.At(player.Time));
+    }
+
+    private void SetCaptionText(string text)
+    {
+        if (CaptionText.Text != text)
+            CaptionText.Text = text;
+        CaptionBox.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void PositionCaptionBox(bool controlsVisible)
+    {
+        CaptionBox.Margin = new Thickness(24, 0, 24, controlsVisible ? 66 : 22);
+    }
+
+    private void UpdateCaptionButton()
+    {
+        bool available = captionTracks.Length > 0;
+        CaptionsButton.IsEnabled = available;
+        CaptionsIndicator.Visibility = captionTrack >= 0 ? Visibility.Visible : Visibility.Collapsed;
+        string label = !available ? "没有内嵌字幕" : captionTrack >= 0 ? "关闭字幕" : "开启字幕";
+        CaptionsButton.ToolTip = label + " (C)";
+        AutomationProperties.SetName(CaptionsButton, label);
+    }
+
+    private void OnSettingsClick(object sender, RoutedEventArgs e) =>
+        SetSettingsPage(settingsPage == SettingsPage.Closed ? SettingsPage.Main : SettingsPage.Closed);
+
+    private void OnOverlayMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (settingsPage == SettingsPage.Closed || SettingsPanel.IsMouseOver || SettingsButton.IsMouseOver)
+            return;
+
+        SetSettingsPage(SettingsPage.Closed);
+        if (VideoInput.IsMouseOver)
+            e.Handled = true;
+    }
+
+    private void OnOverlaySizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        CaptionText.FontSize = Math.Clamp(e.NewSize.Height * 0.036, 14, 28);
+        SettingsPanel.MaxHeight = Math.Min(242, Math.Max(48, e.NewSize.Height - 80));
+
+        bool compact = e.NewSize.Width < 420;
+        double buttonWidth = compact ? 30 : 36;
+        PlayButton.Width = buttonWidth;
+        MuteButton.Width = buttonWidth;
+        CaptionsButton.Width = buttonWidth;
+        SettingsButton.Width = buttonWidth;
+        FullScreenButton.Width = buttonWidth;
+        AutoPlayButton.Width = compact ? 34 : 41;
+
+        double sliderWidth = compact ? 46 : 73;
+        if (VolumeSlider.Width != sliderWidth)
+        {
+            VolumeSlider.Width = sliderWidth;
+            if (volumeExpanded)
+            {
+                VolumeReveal.BeginAnimation(WidthProperty, null);
+                VolumeReveal.Width = sliderWidth + 5;
+            }
+        }
+    }
+
+    private void SetSettingsPage(SettingsPage page)
+    {
+        if (settingsPage == page)
+            return;
+
+        bool wasOpen = settingsPage != SettingsPage.Closed;
+        settingsPage = page;
+        bool open = page != SettingsPage.Closed;
+        if (open != wasOpen)
+        {
+            SettingsRotation.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(open ? 45 : 0, ControlAnimation));
+            SettingsPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            if (open)
+            {
+                SettingsPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0.45, 1, ControlAnimation));
+                HidePreview();
+            }
+        }
+        if (open)
+        {
+            PopulateSettings();
+            SettingsScroll.ScrollToTop();
+            (SettingsItems.Children[0] as Button)?.Focus();
+        }
+        else if (wasOpen && ControlBar.IsVisible)
+        {
+            SettingsButton.Focus();
+        }
+        if (currentPath is not null)
+            RevealControls();
+    }
+
+    private void PopulateSettings()
+    {
+        SettingsItems.Children.Clear();
+        switch (settingsPage)
+        {
+            case SettingsPage.Main:
+                string rate = Math.Abs(player.Rate - 1) < 0.01 ? "正常" : $"{player.Rate:0.##}×";
+                AddSettingsRow("播放速度", rate + "  ›", () => SetSettingsPage(SettingsPage.Speed), icon: "\uE945");
+                string caption = captionTrack < 0 ? "关闭" : captionTracks.FirstOrDefault(track => track.Id == captionTrack).Name ?? "开启";
+                AddSettingsRow("字幕", captionTracks.Length > 0 ? caption + "  ›" : "不可用",
+                    () => SetSettingsPage(SettingsPage.Captions), captionTracks.Length > 0, "\uE8BA");
+                break;
+            case SettingsPage.Speed:
+                AddSettingsRow("‹  播放速度", "", () => SetSettingsPage(SettingsPage.Main));
+                foreach (float speed in PlaybackSpeeds)
+                {
+                    string label = speed == 1 ? "正常" : $"{speed:0.##}×";
+                    AddSettingsRow(label, Math.Abs(player.Rate - speed) < 0.01 ? "✓" : "", () =>
+                    {
+                        player.SetRate(speed);
+                        SetSettingsPage(SettingsPage.Main);
+                    });
+                }
+                break;
+            case SettingsPage.Captions:
+                AddSettingsRow("‹  字幕", "", () => SetSettingsPage(SettingsPage.Main));
+                AddSettingsRow("关闭", captionTrack < 0 ? "✓" : "", () =>
+                {
+                    ApplyCaptionTrack(-1);
+                    SetSettingsPage(SettingsPage.Main);
+                });
+                foreach (var track in captionTracks)
+                {
+                    AddSettingsRow(track.Name, captionTrack == track.Id ? "✓" : "", () =>
+                    {
+                        ApplyCaptionTrack(track.Id);
+                        SetSettingsPage(SettingsPage.Main);
+                    });
+                }
+                break;
+        }
+    }
+
+    private void AddSettingsRow(string label, string value, Action action, bool enabled = true, string? icon = null)
+    {
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MaxWidth = 103 });
+        var name = new DockPanel();
+        if (icon is not null)
+        {
+            var glyph = new TextBlock
+            {
+                Text = icon,
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 15,
+                Width = 24,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(glyph, Dock.Left);
+            name.Children.Add(glyph);
+        }
+        name.Children.Add(new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis });
+        row.Children.Add(name);
+        var detail = new TextBlock
+        {
+            Text = value,
+            Foreground = Brushes.LightGray,
+            Margin = new Thickness(8, 0, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        Grid.SetColumn(detail, 1);
+        row.Children.Add(detail);
+
+        var button = new Button
+        {
+            Style = (Style)FindResource("SettingsRow"),
+            Content = row,
+            IsEnabled = enabled
+        };
+        AutomationProperties.SetName(button, string.IsNullOrEmpty(value) ? label : $"{label} {value}");
+        button.Click += (_, _) => action();
+        SettingsItems.Children.Add(button);
+    }
+}

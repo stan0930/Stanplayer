@@ -2,15 +2,20 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vlc="clr-namespace:LibVLCSharp.WPF;assembly=LibVLCSharp.WPF"
-        Title="Play" Width="1080" Height="690" MinWidth="500" MinHeight="340"
+        Title="Play" Width="1080" Height="690" MinWidth="360" MinHeight="260"
+        WindowStyle="None" ResizeMode="CanResize" UseLayoutRounding="True" SnapsToDevicePixels="True"
         WindowStartupLocation="CenterScreen" Background="#101013" Foreground="#F7F7FA"
         FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
         AllowDrop="True" PreviewDragOver="OnDragOver" PreviewDrop="OnDrop"
         PreviewKeyDown="OnPlayerKeyDown">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="36" ResizeBorderThickness="6" CornerRadius="0"
+                      GlassFrameThickness="0" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
     <Window.Resources>
-        <SolidColorBrush x:Key="Accent" Color="#FF445F" />
+        <SolidColorBrush x:Key="Accent" Color="#FF0033" />
         <Style x:Key="IconButton" TargetType="Button">
-            <Setter Property="Width" Value="40" />
+            <Setter Property="Width" Value="36" />
             <Setter Property="Height" Value="36" />
             <Setter Property="Foreground" Value="#F7F7FA" />
             <Setter Property="Background" Value="Transparent" />
@@ -18,13 +23,13 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" CornerRadius="6"
+                        <Border x:Name="ButtonSurface" Background="{TemplateBinding Background}" CornerRadius="18"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ButtonSurface" Property="Background" Value="#38FFFFFF" />
+                                <Setter TargetName="ButtonSurface" Property="Background" Value="#28FFFFFF" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="ButtonSurface" Property="Background" Value="#56FFFFFF" />
@@ -42,6 +47,41 @@
             <Setter Property="Height" Value="19" />
             <Setter Property="Stretch" Value="Uniform" />
             <Setter Property="Fill" Value="#F7F7FA" />
+        </Style>
+        <Style x:Key="CaptionButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="FontSize" Value="15" />
+        </Style>
+        <Style x:Key="SettingsRow" TargetType="Button">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Padding" Value="11,5" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="RowSurface" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                                CornerRadius="7">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="RowSurface" Property="Background" Value="#39FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="RowSurface" Property="Background" Value="#39FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style x:Key="VolumeSlider" TargetType="Slider">
             <Setter Property="Template">
@@ -87,39 +127,50 @@
         </Style>
     </Window.Resources>
 
-    <Grid>
+    <Grid Background="#08080A">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Border x:Name="TitleBar" Padding="17,7,11,7" BorderBrush="#28282D" BorderThickness="0,0,0,1">
+        <Border x:Name="TitleBar" Height="41" Padding="12,5,4,2" Background="#101012">
             <DockPanel LastChildFill="True">
-                <Button DockPanel.Dock="Right" x:Name="OpenButton" Padding="11,0" Width="Auto" Height="36"
-                        Style="{StaticResource IconButton}" Click="OnOpenClick" ToolTip="打开视频 (Ctrl+O)">
+                <Button DockPanel.Dock="Right" Content="&#xE8BB;" FontFamily="Segoe MDL2 Assets"
+                        Style="{StaticResource CaptionButton}" Click="OnCloseClick"
+                        AutomationProperties.Name="关闭" ToolTip="关闭" />
+                <Button DockPanel.Dock="Right" x:Name="MaximizeButton" Content="&#xE922;" FontFamily="Segoe MDL2 Assets"
+                        Style="{StaticResource CaptionButton}" Click="OnMaximizeClick"
+                        AutomationProperties.Name="最大化" ToolTip="最大化" />
+                <Button DockPanel.Dock="Right" Content="&#xE921;" FontFamily="Segoe MDL2 Assets"
+                        Style="{StaticResource CaptionButton}" Click="OnMinimizeClick"
+                        AutomationProperties.Name="最小化" ToolTip="最小化" />
+                <Button DockPanel.Dock="Right" x:Name="OpenButton" Width="Auto" Padding="9,0" Margin="0,0,5,0"
+                        Style="{StaticResource CaptionButton}" Click="OnOpenClick" ToolTip="打开视频 (Ctrl+O)">
                     <StackPanel Orientation="Horizontal">
-                        <Path Data="M 1,5 H 7 L 9,7 H 19 V 17 H 1 Z" Width="16" Height="15"
-                              Stretch="Uniform" Stroke="#EEEEF1" StrokeThickness="1.5" />
-                        <TextBlock Text="打开视频" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <Path Data="M 1,5 H 7 L 9,7 H 19 V 17 H 1 Z" Width="15" Height="13"
+                              Stretch="Uniform" Stroke="White" StrokeThickness="1.6" />
+                        <TextBlock Text="打开视频" Margin="7,0,0,0" FontSize="12" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <TextBlock DockPanel.Dock="Left" Text="Play" FontWeight="SemiBold" FontSize="18"
+                <TextBlock DockPanel.Dock="Left" Text="Play" Foreground="White" FontWeight="SemiBold" FontSize="15"
                            VerticalAlignment="Center" />
-                <TextBlock x:Name="FileNameText" Margin="20,0,8,0" VerticalAlignment="Center"
-                           Foreground="#ACACB5" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="FileNameText" Margin="12,0,8,0" VerticalAlignment="Center"
+                           Foreground="#B8B8BF" FontSize="12" TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </Border>
 
-        <vlc:VideoView x:Name="Video" Grid.Row="1" Background="#08080A">
-            <Grid x:Name="Overlay" Background="Transparent" Focusable="True" FocusVisualStyle="{x:Null}"
+        <vlc:VideoView x:Name="Video" Grid.Row="1" Margin="6,0,6,6" Background="#08080A">
+            <!-- The layered window needs nonzero alpha to receive mouse input over the video. -->
+            <Grid x:Name="Overlay" Background="#01000000" Focusable="True" FocusVisualStyle="{x:Null}"
                   TextElement.Foreground="#F7F7FA"
                   TextElement.FontFamily="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"
                   AllowDrop="True" PreviewDragOver="OnDragOver" PreviewDrop="OnDrop"
-                  PreviewKeyDown="OnPlayerKeyDown" MouseMove="OnPointerMove" MouseLeave="OnPointerLeave">
+                  PreviewKeyDown="OnPlayerKeyDown" PreviewMouseDown="OnOverlayMouseDown"
+                  MouseMove="OnPointerMove" MouseLeave="OnPointerLeave" SizeChanged="OnOverlaySizeChanged">
                 <Border x:Name="VideoInput" Background="Transparent"
                         MouseLeftButtonDown="OnVideoClick" />
 
                 <Border x:Name="EmptyState" Background="#111115">
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="330">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="330" Margin="16,0">
                         <Border HorizontalAlignment="Center" Width="62" Height="62"
                                 Background="#25252B" CornerRadius="16">
                             <Path Data="M 2,1 L 19,11 L 2,21 Z" Width="21" Height="21"
@@ -137,74 +188,122 @@
                 </Border>
 
                 <Grid x:Name="ControlBar" VerticalAlignment="Bottom" Visibility="Collapsed">
-                    <Border IsHitTestVisible="False">
+                    <Border IsHitTestVisible="False" Margin="0,-27,0,0">
                         <Border.Background>
                             <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                                 <GradientStop Color="#00000000" Offset="0" />
-                                <GradientStop Color="#E8000000" Offset="1" />
+                                <GradientStop Color="#42000000" Offset="0.64" />
+                                <GradientStop Color="#A0000000" Offset="1" />
                             </LinearGradientBrush>
                         </Border.Background>
                     </Border>
-                    <StackPanel Margin="16,14,16,9">
-                        <Grid x:Name="Timeline" Height="22" Background="Transparent" Cursor="Hand"
+                    <StackPanel Margin="12,0,12,7">
+                        <Grid x:Name="Timeline" Height="18" Background="Transparent" Cursor="Hand"
                               AutomationProperties.Name="播放进度"
-                              MouseMove="OnTimelineMove" MouseLeave="OnTimelineLeave"
+                              MouseMove="OnTimelineMove" MouseLeave="OnTimelineLeave" SizeChanged="OnTimelineSizeChanged"
                               MouseLeftButtonDown="OnTimelineDown" MouseLeftButtonUp="OnTimelineUp"
                               LostMouseCapture="OnTimelineCaptureLost">
-                            <Border x:Name="TrackBackground" Height="3" Background="#65FFFFFF"
-                                    CornerRadius="1.5" VerticalAlignment="Center" />
-                            <Border x:Name="HoverTrack" Width="0" Height="3" Background="#62FFFFFF"
-                                    CornerRadius="1.5" HorizontalAlignment="Left" />
-                            <Border x:Name="PlayedTrack" Width="0" Height="3" Background="{StaticResource Accent}"
-                                    CornerRadius="1.5" HorizontalAlignment="Left" />
+                            <Border Height="3" Background="#6BFFFFFF" CornerRadius="1.5" VerticalAlignment="Center" />
+                            <Border Height="3" Background="#75FFFFFF" CornerRadius="1.5" VerticalAlignment="Center">
+                                <Border.RenderTransform><ScaleTransform x:Name="HoverTrack" ScaleX="0" /></Border.RenderTransform>
+                            </Border>
+                            <Border Height="3" Background="{StaticResource Accent}" CornerRadius="1.5" VerticalAlignment="Center">
+                                <Border.RenderTransform><ScaleTransform x:Name="PlayedTrack" ScaleX="0" /></Border.RenderTransform>
+                            </Border>
                             <Canvas IsHitTestVisible="False">
-                                <Ellipse x:Name="SeekDot" Canvas.Top="5.5" Width="11" Height="11"
+                                <Ellipse x:Name="SeekDot" Canvas.Top="4" Width="10" Height="10"
                                          Fill="{StaticResource Accent}" Visibility="Collapsed" />
                             </Canvas>
                         </Grid>
-                        <DockPanel Height="37" LastChildFill="False">
-                            <Button x:Name="FullScreenButton" DockPanel.Dock="Right"
-                                    Style="{StaticResource IconButton}" Click="OnFullScreenClick"
-                                    AutomationProperties.Name="全屏" ToolTip="全屏 (F)">
-                                <Path x:Name="FullScreenIcon" Style="{StaticResource Icon}"
-                                      Data="M0,0 H7 V3 H3 V7 H0 Z M13,0 H20 V7 H17 V3 H13 Z M20,13 V20 H13 V17 H17 V13 Z M7,20 H0 V13 H3 V17 H7 Z" />
-                            </Button>
-                            <Button x:Name="SpeedButton" DockPanel.Dock="Right" Width="56"
-                                    Content="1×" Style="{StaticResource IconButton}" Click="OnSpeedClick"
-                                    AutomationProperties.Name="播放速度" ToolTip="播放速度">
-                                <Button.ContextMenu>
-                                    <ContextMenu Placement="Top" Closed="OnSpeedMenuClosed"
-                                                 Background="#242429" Foreground="#F7F7FA" BorderBrush="#45454E">
-                                        <MenuItem Header="0.5×" Tag="0.5" IsCheckable="True" Click="OnRateClick" />
-                                        <MenuItem Header="0.75×" Tag="0.75" IsCheckable="True" Click="OnRateClick" />
-                                        <MenuItem Header="1×　正常" Tag="1" IsCheckable="True" IsChecked="True" Click="OnRateClick" />
-                                        <MenuItem Header="1.25×" Tag="1.25" IsCheckable="True" Click="OnRateClick" />
-                                        <MenuItem Header="1.5×" Tag="1.5" IsCheckable="True" Click="OnRateClick" />
-                                        <MenuItem Header="1.75×" Tag="1.75" IsCheckable="True" Click="OnRateClick" />
-                                        <MenuItem Header="2×" Tag="2" IsCheckable="True" Click="OnRateClick" />
-                                    </ContextMenu>
-                                </Button.ContextMenu>
-                            </Button>
+                        <DockPanel Height="36" LastChildFill="True">
+                            <Border DockPanel.Dock="Right" Background="#61000000" CornerRadius="18">
+                                <StackPanel Orientation="Horizontal" Margin="2,0">
+                                    <Button x:Name="AutoPlayButton" Style="{StaticResource IconButton}" Width="41"
+                                            Click="OnAutoPlayClick" AutomationProperties.Name="自动播放" ToolTip="自动播放">
+                                        <Grid Width="26" Height="16">
+                                            <Border x:Name="AutoPlayTrack" Height="12" Background="#66FFFFFF" CornerRadius="6" />
+                                            <Border x:Name="AutoPlayKnob" Width="16" Height="16" HorizontalAlignment="Left"
+                                                    Background="White" CornerRadius="8">
+                                                <Path x:Name="AutoPlayGlyph" Width="7" Height="8" Fill="#202025" Stretch="Uniform"
+                                                      Data="M1,0 H3 V8 H1 Z M5,0 H7 V8 H5 Z" />
+                                            </Border>
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="CaptionsButton" Style="{StaticResource IconButton}" Click="OnCaptionsClick"
+                                            IsEnabled="False" AutomationProperties.Name="字幕" ToolTip="没有内嵌字幕 (C)"
+                                            ToolTipService.ShowOnDisabled="True">
+                                        <Grid Width="20" Height="22">
+                                            <Path Width="20" Height="16" Stretch="Fill" Stroke="White" StrokeThickness="1.5"
+                                                  Data="M1,1 H19 V15 H1 Z M4,6 H8 M10,6 H16 M4,10 H9 M11,10 H16" />
+                                            <Border x:Name="CaptionsIndicator" Height="2" Width="17" VerticalAlignment="Bottom"
+                                                    Background="{StaticResource Accent}" CornerRadius="1" Visibility="Collapsed" />
+                                        </Grid>
+                                    </Button>
+                                    <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" Click="OnSettingsClick"
+                                            AutomationProperties.Name="设置" ToolTip="设置">
+                                        <Path Width="20" Height="20" Stretch="Uniform" Stroke="White" StrokeThickness="1.6"
+                                              StrokeLineJoin="Round" RenderTransformOrigin="0.5,0.5"
+                                              Data="M10,2 H14 L15,5.1 L17.1,6.3 L20.3,5.6 L22.3,9.1 L20.1,11.5 V13 L22.3,15.5 L20.3,19 L17.1,18.2 L15,19.5 L14,22.5 H10 L9,19.5 L6.9,18.2 L3.7,19 L1.7,15.5 L3.9,13 V11.5 L1.7,9.1 L3.7,5.6 L6.9,6.3 L9,5.1 Z M12,8.8 A3.5,3.5 0 1 1 11.99,8.8 Z">
+                                            <Path.RenderTransform><RotateTransform x:Name="SettingsRotation" /></Path.RenderTransform>
+                                        </Path>
+                                    </Button>
+                                    <Button x:Name="FullScreenButton" Style="{StaticResource IconButton}" Click="OnFullScreenClick"
+                                            AutomationProperties.Name="全屏" ToolTip="全屏 (F)">
+                                        <Path x:Name="FullScreenIcon" Style="{StaticResource Icon}"
+                                              Data="M0,0 H7 V2 H2 V7 H0 Z M13,0 H20 V7 H18 V2 H13 Z M20,13 V20 H13 V18 H18 V13 Z M7,20 H0 V13 H2 V18 H7 Z" />
+                                    </Button>
+                                </StackPanel>
+                            </Border>
                             <Button x:Name="PlayButton" DockPanel.Dock="Left" Style="{StaticResource IconButton}"
-                                    Click="OnPlayClick" AutomationProperties.Name="播放" ToolTip="播放 / 暂停 (K 或空格)">
-                                <Path x:Name="PlayIcon" Style="{StaticResource Icon}" Data="M 4,1 L 19,10 L 4,19 Z" />
+                                    Background="#61000000" Margin="0,0,6,0" Click="OnPlayClick"
+                                    AutomationProperties.Name="播放" ToolTip="播放 / 暂停 (K 或空格)">
+                                <Path x:Name="PlayIcon" Style="{StaticResource Icon}" Data="M4,1 L19,10 L4,19 Z" />
                             </Button>
-                            <Button x:Name="MuteButton" DockPanel.Dock="Left" Style="{StaticResource IconButton}"
-                                    Click="OnMuteClick" AutomationProperties.Name="静音" ToolTip="静音 (M)">
-                                <Path x:Name="VolumeIcon" Style="{StaticResource Icon}"
-                                      Data="M1,7 H5 L10,3 V17 L5,13 H1 Z M13,6 Q18,10 13,14 L12,12.5 Q15.5,10 12,7.5 Z M16,3 Q24,10 16,17 L15,15.5 Q21,10 15,4.5 Z" />
-                            </Button>
-                            <Slider x:Name="VolumeSlider" Width="72" Minimum="0" Maximum="100" Value="100"
-                                    IsMoveToPointEnabled="True" SmallChange="5" LargeChange="10" TickFrequency="1"
-                                    Style="{StaticResource VolumeSlider}" VerticalAlignment="Center"
-                                    AutomationProperties.Name="音量" ValueChanged="OnVolumeChanged" />
-                            <TextBlock x:Name="TimeText" Text="0:00 / 0:00" VerticalAlignment="Center"
-                                       Margin="12,0,0,0" FontSize="13" Foreground="#F0F0F4" />
+                            <Border x:Name="VolumeGroup" DockPanel.Dock="Left" Background="#61000000" CornerRadius="18"
+                                    Margin="0,0,6,0" MouseEnter="OnVolumeHoverChanged" MouseLeave="OnVolumeHoverChanged"
+                                    IsMouseCaptureWithinChanged="OnVolumeStateChanged" IsKeyboardFocusWithinChanged="OnVolumeStateChanged"
+                                    AutomationProperties.Name="音量">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="MuteButton" Style="{StaticResource IconButton}" Click="OnMuteClick"
+                                            AutomationProperties.Name="静音" ToolTip="静音 (M)">
+                                        <Path x:Name="VolumeIcon" Style="{StaticResource Icon}" Width="21" Height="21"
+                                              Data="M1,8 H5 L11,3 V21 L5,16 H1 Z M13,8 A4,4 0 0 1 13,16 V14 A2,2 0 0 0 13,10 Z M15,4 A8,8 0 0 1 15,20 L14.5,18 A6,6 0 0 0 14.5,6 Z" />
+                                    </Button>
+                                    <Border x:Name="VolumeReveal" Width="0" ClipToBounds="True">
+                                        <Slider x:Name="VolumeSlider" Width="73" Margin="0,0,5,0" HorizontalAlignment="Left"
+                                                Minimum="0" Maximum="100" Value="100" IsEnabled="False"
+                                                IsMoveToPointEnabled="True" SmallChange="5" LargeChange="10"
+                                                Style="{StaticResource VolumeSlider}" VerticalAlignment="Center"
+                                                AutomationProperties.Name="音量" ValueChanged="OnVolumeChanged" />
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                            <Border HorizontalAlignment="Left" Background="#61000000" CornerRadius="18" Padding="9,0">
+                                <TextBlock x:Name="TimeText" Text="0:00 / 0:00" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" FontSize="12" Foreground="White"
+                                           FontWeight="SemiBold" />
+                            </Border>
                         </DockPanel>
                     </StackPanel>
                 </Grid>
 
-                <Canvas x:Name="PreviewLayer" VerticalAlignment="Bottom" Margin="0,0,0,86" Height="132"
+                <Border x:Name="CaptionBox" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                        Margin="24,0,24,67" Padding="7,2" Background="#BF080808" CornerRadius="2"
+                        IsHitTestVisible="False" Visibility="Collapsed">
+                    <TextBlock x:Name="CaptionText" Foreground="White" FontSize="19" FontWeight="SemiBold"
+                               TextWrapping="Wrap" TextAlignment="Center" />
+                </Border>
+
+                <Border x:Name="SettingsPanel" Width="228" MaxHeight="242" Margin="0,12,12,68"
+                        HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                        Background="#CF171719" BorderBrush="#31FFFFFF" BorderThickness="1"
+                        CornerRadius="13" Padding="5" Visibility="Collapsed">
+                    <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                  PanningMode="VerticalOnly" Focusable="False">
+                        <StackPanel x:Name="SettingsItems" />
+                    </ScrollViewer>
+                </Border>
+                <Canvas x:Name="PreviewLayer" VerticalAlignment="Bottom" Margin="0,0,0,68" Height="132"
                         IsHitTestVisible="False">
                     <Border x:Name="PreviewCard" Canvas.Bottom="0" Width="176" Visibility="Collapsed"
                             BorderThickness="1" BorderBrush="#65FFFFFF" CornerRadius="7" Background="#19191E">

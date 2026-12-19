@@ -81,7 +81,7 @@ internal sealed class FrameExtractor
         }
     }
 
-    private static string? FindExecutable()
+    internal static string? FindExecutable()
     {
         string bundledPath = Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe");
         if (File.Exists(bundledPath))
