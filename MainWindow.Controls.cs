@@ -423,7 +423,8 @@ public partial class MainWindow
         switch (settingsPage)
         {
             case SettingsPage.Main:
-                string rate = Math.Abs(player.Rate - 1) < 0.01 ? "正常" : $"{player.Rate:0.##}×";
+                float selectedSpeed = pendingSpeed ?? player.Rate;
+                string rate = Math.Abs(selectedSpeed - 1) < 0.01 ? "正常" : $"{selectedSpeed:0.##}×";
                 AddSettingsRow("播放速度", rate + "  ›", () => SetSettingsPage(SettingsPage.Speed), icon: "\uE945");
                 string caption = captionTrack < 0 ? "关闭" : captionTracks.FirstOrDefault(track => track.Id == captionTrack).Name ?? "开启";
                 AddSettingsRow("字幕", captionTracks.Length > 0 ? caption + "  ›" : "不可用",
@@ -431,7 +432,7 @@ public partial class MainWindow
                 break;
             case SettingsPage.Speed:
                 AddSettingsRow("‹  播放速度", "", () => SetSettingsPage(SettingsPage.Main));
-                SyncSpeedControls(player.Rate);
+                SyncSpeedControls(pendingSpeed ?? player.Rate);
                 break;
             case SettingsPage.Captions:
                 AddSettingsRow("‹  字幕", "", () => SetSettingsPage(SettingsPage.Main));

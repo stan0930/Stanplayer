@@ -53,6 +53,7 @@ public partial class MainWindow : Window
     private bool ended;
     private bool playbackStarted;
     private bool videoAspectKnown;
+    private bool useAvformat;
     private DateTime openDeadline;
     private long? seekAfterOpening;
     private WindowState previousWindowState;
@@ -64,7 +65,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         Core.Initialize();
         libVlc = new LibVLC("--no-video-title-show", "--no-sub-autodetect-file",
-            "--audio-resampler=speex,any", "--speex-resampler-quality=8",
+            "--audio-resampler=speex,any", "--speex-resampler-quality=0", "--no-avcodec-corrupted", "--no-avcodec-dr",
             "--freetype-color=16777215", "--freetype-background-opacity=154",
             "--freetype-outline-thickness=1", "--freetype-shadow-opacity=160", "--sub-margin=35");
         player = new VlcMediaPlayer(libVlc)
@@ -73,6 +74,7 @@ public partial class MainWindow : Window
             EnableKeyInput = false
         };
         videoSurface = new VideoSurface(VideoImage, player);
+        speedTimer.Tick += (_, _) => ApplyPendingSpeed();
         refreshTimer.Tick += (_, _) => RefreshControls();
         hideTimer.Tick += (_, _) => HideControlsWhenIdle();
         clickTimer.Interval = TimeSpan.FromMilliseconds(NativeMethods.GetDoubleClickTime());
@@ -113,9 +115,18 @@ public partial class MainWindow : Window
     private static string? GetDroppedFile(DragEventArgs e) =>
         e.Data.GetData(DataFormats.FileDrop) is string[] files ? files.FirstOrDefault(File.Exists) : null;
 
-    internal void OpenVideo(string path, long? startTime = null)
+    private Media CreateMedia(string path)
+    {
+        var media = new Media(libVlc, path, FromType.FromPath);
+        if (useAvformat)
+            media.AddOption(":demux=avformat,any");
+        return media;
+    }
+
+    internal async void OpenVideo(string path, long? startTime = null)
     {
         clickTimer.Stop();
+        CancelSpeedChange();
         ResetPlaybackFeedback();
         HidePreview();
         if (Timeline.IsMouseCaptured)
@@ -135,7 +146,22 @@ public partial class MainWindow : Window
         openDeadline = DateTime.UtcNow.AddSeconds(6);
         seekAfterOpening = startTime;
         lastPointer = null;
-        using var media = new Media(libVlc, path, FromType.FromPath);
+        useAvformat = false;
+        int generation = mediaGeneration;
+        if (Path.GetExtension(path).ToLowerInvariant() is ".mp4" or ".m4v" or ".mov" or ".3gp")
+        {
+            using var metadata = new Media(libVlc, path, FromType.FromPath);
+            var parsed = await metadata.Parse(MediaParseOptions.ParseLocal, timeout: 1500);
+            if (generation != mediaGeneration)
+                return;
+
+            // VLC's MP4 reader can repeatedly drop audio after a seek at speed.
+            // Keep it for embedded subtitle tracks, which the alternative reader can mis-time.
+            useAvformat = parsed == MediaParsedStatus.Done && !metadata.Tracks.Any(track => track.TrackType == TrackType.Text);
+        }
+
+        openDeadline = DateTime.UtcNow.AddSeconds(6);
+        using var media = CreateMedia(path);
         if (!player.Play(media))
         {
             ShowPlaybackError();
@@ -154,6 +180,7 @@ public partial class MainWindow : Window
 
     private void ShowPlaybackError()
     {
+        CancelSpeedChange();
         ResetPlaybackFeedback();
         mediaGeneration++;
         currentPath = null;
@@ -189,10 +216,17 @@ public partial class MainWindow : Window
         }
 
         bool playing = state == VLCState.Playing;
-        if (playing && player.IsSeekable && seekAfterOpening is long startTime)
+        if ((playing || restoringNormalSpeed && state == VLCState.Paused) &&
+            player.IsSeekable && seekAfterOpening is long startTime)
         {
             seekAfterOpening = null;
             SeekTo(startTime);
+            if (restoringNormalSpeed)
+            {
+                restoringNormalSpeed = false;
+                if (captionTrack >= 0 && activeCaptionText is null)
+                    player.SetSpu(captionTrack);
+            }
         }
 
         if (state is VLCState.Playing or VLCState.Paused)
@@ -769,6 +803,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         mediaGeneration++;
+        CancelSpeedChange();
         refreshTimer.Stop();
         hideTimer.Stop();
         clickTimer.Stop();

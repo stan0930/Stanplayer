@@ -26,7 +26,7 @@ internal sealed class VideoSurface
     }
 
     // Call after stopping the player so native callbacks cannot access freed buffers.
-    public void Clear()
+    public void Clear(bool keepPicture = false)
     {
         lock (frameGate)
         {
@@ -36,9 +36,12 @@ internal sealed class VideoSurface
             active = null;
             framePending = false;
         }
-        pixelAspect = 1;
-        bitmap = null;
-        view.Source = null;
+        if (!keepPicture)
+        {
+            pixelAspect = 1;
+            bitmap = null;
+            view.Source = null;
+        }
     }
 
     public void SetPixelAspect(double aspect)
@@ -103,10 +106,11 @@ internal sealed class VideoSurface
         var frames = (FrameBuffers)GCHandle.FromIntPtr(opaque).Target!;
         lock (frameGate)
         {
+            if (frames != active || picture != frames.Decode)
+                return;
             (frames.Decode, frames.Display) = (frames.Display, frames.Decode);
             frames.HasFrame = true;
-            if (active == frames)
-                framePending = true;
+            framePending = true;
         }
     }
 
