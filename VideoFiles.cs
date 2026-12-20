@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace Play;
@@ -14,16 +14,17 @@ internal static class VideoFiles
     public static string OpenFilter { get; } =
         "常见视频|" + string.Join(";", Extensions.Select(extension => "*" + extension)) + "|所有文件|*.*";
 
-    public static string? FindNext(string path)
+    public static (string? Previous, string? Next) FindAdjacent(string path)
     {
         try
         {
             string fullPath = Path.GetFullPath(path);
             string? folder = Path.GetDirectoryName(fullPath);
             if (folder is null)
-                return null;
+                return default;
 
             string currentName = Path.GetFileName(fullPath);
+            string? previous = null;
             string? next = null;
             foreach (string candidate in Directory.EnumerateFiles(folder))
             {
@@ -31,15 +32,18 @@ internal static class VideoFiles
                     continue;
 
                 string name = Path.GetFileName(candidate);
-                if (CompareNames(name, currentName) > 0 &&
+                int order = CompareNames(name, currentName);
+                if (order < 0 && (previous is null || CompareNames(name, Path.GetFileName(previous)) > 0))
+                    previous = candidate;
+                if (order > 0 &&
                     (next is null || CompareNames(name, Path.GetFileName(next)) < 0))
                     next = candidate;
             }
-            return next;
+            return (previous, next);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            return null;
+            return default;
         }
     }
 

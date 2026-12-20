@@ -75,7 +75,7 @@ public partial class MainWindow
     {
         autoPlay = !autoPlay;
         UpdateAutoPlayButton();
-        Overlay.Focus();
+        FocusPlayback();
         RevealControls();
         if (autoPlay && ended && currentPath is string path)
             _ = PlayNextAsync(path, mediaGeneration);
@@ -93,10 +93,48 @@ public partial class MainWindow
 
     private async Task PlayNextAsync(string path, int generation)
     {
-        string? next = await Task.Run(() => VideoFiles.FindNext(path));
+        var (_, next) = await Task.Run(() => VideoFiles.FindAdjacent(path));
         if (next is not null && autoPlay && generation == mediaGeneration && ended &&
             player.State == VLCState.Ended)
             OpenVideo(next);
+    }
+
+    private void OnPreviousVideoClick(object sender, RoutedEventArgs e) => OpenAdjacentVideo(previous: true);
+
+    private void OnNextVideoClick(object sender, RoutedEventArgs e) => OpenAdjacentVideo(previous: false);
+
+    private async void OpenAdjacentVideo(bool previous)
+    {
+        if (currentPath is not string path)
+            return;
+
+        int generation = mediaGeneration;
+        var adjacent = await Task.Run(() => VideoFiles.FindAdjacent(path));
+        if (generation != mediaGeneration)
+            return;
+
+        string? destination = previous ? adjacent.Previous : adjacent.Next;
+        if (destination is not null)
+            OpenVideo(destination);
+        else
+            UpdateAdjacentButtons(adjacent);
+    }
+
+    private async Task RefreshAdjacentButtonsAsync(string path, int generation)
+    {
+        var adjacent = await Task.Run(() => VideoFiles.FindAdjacent(path));
+        if (generation == mediaGeneration)
+            UpdateAdjacentButtons(adjacent);
+    }
+
+    private void UpdateAdjacentButtons((string? Previous, string? Next) adjacent)
+    {
+        PreviousVideoButton.IsEnabled = adjacent.Previous is not null;
+        PreviousVideoButton.ToolTip = adjacent.Previous is string previous
+            ? $"上一个视频 · {System.IO.Path.GetFileName(previous)}" : "没有上一个视频";
+        NextVideoButton.IsEnabled = adjacent.Next is not null;
+        NextVideoButton.ToolTip = adjacent.Next is string next
+            ? $"下一个视频 · {System.IO.Path.GetFileName(next)}" : "没有下一个视频";
     }
 
     private void ResetCaptionTracks()
@@ -135,7 +173,7 @@ public partial class MainWindow
             return;
 
         ApplyCaptionTrack(captionTrack >= 0 ? -1 : lastCaptionTrack);
-        Overlay.Focus();
+        FocusPlayback();
         RevealControls();
     }
 
@@ -246,15 +284,20 @@ public partial class MainWindow
         SettingsPanel.MaxHeight = Math.Min(306, Math.Max(48, e.NewSize.Height - 80));
 
         bool compact = e.NewSize.Width < 420;
-        double buttonWidth = compact ? 30 : 36;
+        double buttonWidth = compact ? 25 : 36;
         PlayButton.Width = buttonWidth;
+        PreviousVideoButton.Width = buttonWidth;
+        NextVideoButton.Width = buttonWidth;
+        PinButton.Width = buttonWidth;
         MuteButton.Width = buttonWidth;
         CaptionsButton.Width = buttonWidth;
         SettingsButton.Width = buttonWidth;
         FullScreenButton.Width = buttonWidth;
-        AutoPlayButton.Width = compact ? 34 : 41;
+        AutoPlayButton.Width = compact ? 30 : 41;
+        ControlContent.Margin = compact ? new Thickness(8, 0, 8, 7) : new Thickness(12, 0, 12, 7);
+        TimePill.Padding = compact ? new Thickness(4, 0, 4, 0) : new Thickness(9, 0, 9, 0);
 
-        double sliderWidth = compact ? 46 : 73;
+        double sliderWidth = compact ? 42 : 73;
         OpenButton.Padding = compact ? new Thickness(5, 0, 5, 0) : new Thickness(9, 0, 9, 0);
         if (VolumeSlider.Width != sliderWidth)
         {

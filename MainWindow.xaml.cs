@@ -64,6 +64,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         Core.Initialize();
         libVlc = new LibVLC("--no-video-title-show", "--no-sub-autodetect-file",
+            "--audio-resampler=speex,any", "--speex-resampler-quality=8",
             "--freetype-color=16777215", "--freetype-background-opacity=154",
             "--freetype-outline-thickness=1", "--freetype-shadow-opacity=160", "--sub-margin=35");
         player = new VlcMediaPlayer(libVlc)
@@ -112,7 +113,7 @@ public partial class MainWindow : Window
     private static string? GetDroppedFile(DragEventArgs e) =>
         e.Data.GetData(DataFormats.FileDrop) is string[] files ? files.FirstOrDefault(File.Exists) : null;
 
-    private void OpenVideo(string path, long? startTime = null)
+    internal void OpenVideo(string path, long? startTime = null)
     {
         clickTimer.Stop();
         ResetPlaybackFeedback();
@@ -127,6 +128,7 @@ public partial class MainWindow : Window
         SetSettingsPage(SettingsPage.Closed);
         ResetCaptionTracks();
         currentPath = path;
+        UpdateAdjacentButtons(default);
         ended = false;
         playbackStarted = false;
         videoAspectKnown = false;
@@ -143,8 +145,9 @@ public partial class MainWindow : Window
         player.Volume = (int)VolumeSlider.Value;
         FileNameText.Text = Path.GetFileName(path);
         FileNameText.ToolTip = path;
+        _ = RefreshAdjacentButtonsAsync(path, mediaGeneration);
         EmptyState.Visibility = Visibility.Collapsed;
-        Overlay.Focus();
+        FocusPlayback();
         RevealControls();
         RefreshControls();
     }
@@ -154,6 +157,7 @@ public partial class MainWindow : Window
         ResetPlaybackFeedback();
         mediaGeneration++;
         currentPath = null;
+        UpdateAdjacentButtons(default);
         ResetPreviewIndex();
         player.Stop();
         videoSurface.Clear();
@@ -297,7 +301,7 @@ public partial class MainWindow : Window
         if (currentPath is null)
             return;
 
-        Overlay.Focus();
+        FocusPlayback();
         RevealControls();
         clickTimer.Stop();
         if (e.ClickCount == 2)
@@ -318,7 +322,7 @@ public partial class MainWindow : Window
         if (e.Key == Key.Escape && settingsPage != SettingsPage.Closed)
         {
             SetSettingsPage(SettingsPage.Closed);
-            Overlay.Focus();
+            FocusPlayback();
             e.Handled = true;
             return;
         }
@@ -372,6 +376,10 @@ public partial class MainWindow : Window
             case Key.C:
                 if (!e.IsRepeat)
                     ToggleCaptions();
+                break;
+            case Key.P:
+                if (!e.IsRepeat)
+                    TogglePin();
                 break;
             case Key.F:
                 if (!e.IsRepeat)
@@ -430,7 +438,7 @@ public partial class MainWindow : Window
             Timeline.ReleaseMouseCapture();
             return;
         }
-        Overlay.Focus();
+        FocusPlayback();
         scrubbing = true;
         RefreshControls();
         e.Handled = true;
@@ -722,7 +730,7 @@ public partial class MainWindow : Window
             Video.Margin = new Thickness(0);
             ResizeMode = ResizeMode.NoResize;
             TitleBar.Visibility = Visibility.Collapsed;
-            if (!NativeMethods.TryFillMonitor(handle, monitor))
+            if (!NativeMethods.TryFillMonitor(handle, monitor, workArea: keepAtBottom))
                 WindowState = WindowState.Maximized;
         }
         else
@@ -740,12 +748,13 @@ public partial class MainWindow : Window
         }
 
         UpdateWindowButtons();
+        UpdateWindowLayer(force: true);
         FullScreenIcon.Data = fullScreen ? ExitFullScreenGlyph : EnterFullScreenGlyph;
         string description = fullScreen ? "退出全屏 (F 或 Esc)" : "全屏 (F)";
         FullScreenButton.ToolTip = description;
         AutomationProperties.SetName(FullScreenButton, description);
         HidePreview();
-        Overlay.Focus();
+        FocusPlayback();
         RevealControls();
     }
 

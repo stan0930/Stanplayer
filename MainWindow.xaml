@@ -318,7 +318,7 @@
                             </LinearGradientBrush>
                         </Border.Background>
                     </Border>
-                    <StackPanel Margin="12,0,12,7">
+                    <StackPanel x:Name="ControlContent" Margin="12,0,12,7">
                         <Grid x:Name="Timeline" Height="18" Background="Transparent" Cursor="Hand"
                               AutomationProperties.Name="播放进度"
                               MouseMove="OnTimelineMove" MouseLeave="OnTimelineLeave" SizeChanged="OnTimelineSizeChanged"
@@ -368,6 +368,16 @@
                                             <Path.RenderTransform><RotateTransform x:Name="SettingsRotation" /></Path.RenderTransform>
                                         </Path>
                                     </Button>
+                                    <Button x:Name="PinButton" Style="{StaticResource IconButton}" Click="OnPinClick"
+                                            AutomationProperties.Name="置底" ToolTip="置底 (P)">
+                                        <Grid Width="20" Height="22">
+                                            <Path Data="M7,2 H17 L15,5 V10 L18,13 V15 H6 V13 L9,10 V5 Z M12,15 V21"
+                                                  Stroke="White" StrokeThickness="1.7" StrokeLineJoin="Round"
+                                                  StrokeEndLineCap="Round" Stretch="Uniform" Width="15" Height="17" />
+                                            <Border x:Name="PinIndicator" Height="2" Width="15" VerticalAlignment="Bottom"
+                                                    Background="{StaticResource Accent}" CornerRadius="1" Visibility="Collapsed" />
+                                        </Grid>
+                                    </Button>
                                     <Button x:Name="FullScreenButton" Style="{StaticResource IconButton}" Click="OnFullScreenClick"
                                             AutomationProperties.Name="全屏" ToolTip="全屏 (F)">
                                         <Path x:Name="FullScreenIcon" Style="{StaticResource Icon}"
@@ -375,11 +385,26 @@
                                     </Button>
                                 </StackPanel>
                             </Border>
-                            <Button x:Name="PlayButton" DockPanel.Dock="Left" Style="{StaticResource IconButton}"
-                                    Background="#61000000" Margin="0,0,6,0" Click="OnPlayClick"
-                                    AutomationProperties.Name="播放" ToolTip="播放 / 暂停 (K 或空格)">
-                                <Path x:Name="PlayIcon" Style="{StaticResource Icon}" Data="M4,1 L19,10 L4,19 Z" />
-                            </Button>
+                            <Border DockPanel.Dock="Left" Background="#61000000" CornerRadius="18" Margin="0,0,6,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="PreviousVideoButton" Style="{StaticResource IconButton}"
+                                            IsEnabled="False" Click="OnPreviousVideoClick" AutomationProperties.Name="上一个视频"
+                                            ToolTip="没有上一个视频" ToolTipService.ShowOnDisabled="True">
+                                        <Path Style="{StaticResource Icon}" Width="16"
+                                              Data="M1,3 H4 V17 H1 Z M18,3 L6,10 L18,17 Z" />
+                                    </Button>
+                                    <Button x:Name="PlayButton" Style="{StaticResource IconButton}" Click="OnPlayClick"
+                                            AutomationProperties.Name="播放" ToolTip="播放 / 暂停 (K 或空格)">
+                                        <Path x:Name="PlayIcon" Style="{StaticResource Icon}" Data="M4,1 L19,10 L4,19 Z" />
+                                    </Button>
+                                    <Button x:Name="NextVideoButton" Style="{StaticResource IconButton}"
+                                            IsEnabled="False" Click="OnNextVideoClick" AutomationProperties.Name="下一个视频"
+                                            ToolTip="没有下一个视频" ToolTipService.ShowOnDisabled="True">
+                                        <Path Style="{StaticResource Icon}" Width="16"
+                                              Data="M18,3 H21 V17 H18 Z M4,3 L16,10 L4,17 Z" />
+                                    </Button>
+                                </StackPanel>
+                            </Border>
                             <Border x:Name="VolumeGroup" DockPanel.Dock="Left" Background="#61000000" CornerRadius="18"
                                     Margin="0,0,6,0" MouseEnter="OnVolumeHoverChanged" MouseLeave="OnVolumeHoverChanged"
                                     IsMouseCaptureWithinChanged="OnVolumeStateChanged" IsKeyboardFocusWithinChanged="OnVolumeStateChanged"
@@ -399,7 +424,7 @@
                                     </Border>
                                 </StackPanel>
                             </Border>
-                            <Border HorizontalAlignment="Left" Background="#61000000" CornerRadius="18" Padding="9,0">
+                            <Border x:Name="TimePill" HorizontalAlignment="Left" Background="#61000000" CornerRadius="18" Padding="9,0">
                                 <TextBlock x:Name="TimeText" Text="0:00 / 0:00" VerticalAlignment="Center"
                                            TextTrimming="CharacterEllipsis" FontSize="12" Foreground="White"
                                            FontWeight="SemiBold" />
