@@ -16,6 +16,10 @@
 
 拖动深色标题栏可移动窗口，拖动边缘或角落可调整大小。
 
+## 下载
+
+在 [GitHub Releases](https://github.com/stan0930/Stanplayer/releases/latest) 下载 Windows x64 安装包或便携 ZIP。安装后，从桌面或开始菜单打开 StanPlayer。使用便携版时，解压整个 ZIP，双击顶层的 `StanPlayer.exe`。
+
 ## 构建
 
 使用 Windows x64 和 .NET 10 SDK。要启用缩略图和文字字幕样式，将 `ffmpeg.exe` 放在系统 `PATH` 上，或放在项目根目录，构建时会复制到程序目录。
@@ -31,3 +35,13 @@ dotnet publish -c Release -r win-x64 --self-contained -o bin/Play
 ```
 
 双击 `bin/Play/Play.exe` 启动。
+
+### 打包发行版
+
+在项目目录运行下列命令。打包需要 .NET 10 SDK、WiX 5、MinGW-w64 的 `gcc` 和 `windres`、FFmpeg 及随分发包提供的第三方许可证和来源说明。
+
+```powershell
+./packaging/Build-Release.ps1 -Version 0.1.1 -FfmpegPath path/to/ffmpeg.exe -ThirdPartyPath path/to/ThirdParty
+```
+
+安装包、便携 ZIP 和 SHA-256 校验文件会写入 `bin/release-v0.1.1`。
