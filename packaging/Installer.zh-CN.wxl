@@ -1,0 +1,7 @@
+﻿<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl" Culture="zh-CN">
+  <String Id="InstallDirDlgTitle" Value="{\WixUI_Font_Title}选择安装位置" />
+  <String Id="InstallDirDlgDescription" Value="请选择上一级目录。安装器会在其中创建 StanPlayer 文件夹。" />
+  <String Id="InstallDirDlgFolderLabel" Value="存放 StanPlayer 文件夹的位置：" />
+  <String Id="BrowseDlgTitle" Value="{\WixUI_Font_Title}选择上一级目录" />
+  <String Id="BrowseDlgDescription" Value="例如，选择 Z:\ 后，程序会安装到 Z:\StanPlayer。" />
+</WixLocalization>

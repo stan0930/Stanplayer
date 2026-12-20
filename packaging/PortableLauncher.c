@@ -17,7 +17,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR arguments, int
     STARTUPINFOW startup = { 0 };
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process;
-    if (!CreateProcessW(application, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
+    WCHAR command[MAX_PATH * 128];
+    if (swprintf_s(command, ARRAYSIZE(command), L"\"%ls\" %ls", application, arguments) < 0)
+        goto launch_error;
+    if (!CreateProcessW(application, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process))
         goto launch_error;
 
     CloseHandle(process.hThread);

@@ -39,21 +39,34 @@ Copy-Item -LiteralPath $notices.FullName -Destination (Join-Path $app 'ThirdPart
 $diagnostic = Join-Path $app 'createdump.exe'
 if (Test-Path -LiteralPath $diagnostic) { Remove-Item -LiteralPath $diagnostic }
 
+$productCode = [guid]::NewGuid().ToString('B').ToUpperInvariant()
 $installer = Join-Path $output ($name + '-Setup.msi')
-Invoke-BuildTool $Wix @('build', '-arch', 'x64', '-d', "Version=$Version", '-d', "IconPath=$icon",
-    '-d', "Payload=$app", '-pdbtype', 'none', '-out', $installer, (Join-Path $PSScriptRoot 'StanPlayer.wxs'))
+$uninstaller = Join-Path $output 'unins.exe'
+$header = Join-Path $output 'UninstallProduct.h'
+'#define STANPLAYER_PRODUCT_CODE L"{0}"' -f $productCode | Set-Content -LiteralPath $header -Encoding ascii
 
 Push-Location $PSScriptRoot
 try {
     $iconObject = Join-Path $output 'LauncherIcon.o'
     Invoke-BuildTool $Windres @('-O', 'coff', 'PortableLauncher.rc', $iconObject)
-    Invoke-BuildTool $Gcc @('-municode', '-mwindows', '-O2', '-s', '-Wall', '-Wextra',
-        '-Werror', '-Wno-unused-parameter', '-o', (Join-Path $bundle 'StanPlayer.exe'), 'PortableLauncher.c', $iconObject)
-    Remove-Item -LiteralPath $iconObject
+    $launcherOptions = @('-municode', '-mwindows', '-O2', '-s', '-Wall', '-Wextra',
+        '-Werror', '-Wno-unused-parameter')
+    Invoke-BuildTool $Gcc ($launcherOptions + @('-o', (Join-Path $bundle 'StanPlayer.exe'),
+        'PortableLauncher.c', $iconObject))
+    Invoke-BuildTool $Gcc ($launcherOptions + @('-finput-charset=UTF-8', '-I', $output,
+        '-o', $uninstaller, 'UninstallLauncher.c', $iconObject))
+    Remove-Item -LiteralPath $iconObject,$header
 }
 finally {
     Pop-Location
 }
+
+Invoke-BuildTool $Wix @('build', '-arch', 'x64', '-ext', 'WixToolset.UI.wixext/5.0.2',
+    '-culture', 'zh-CN', '-loc', (Join-Path $PSScriptRoot 'Installer.zh-CN.wxl'),
+    '-d', "Version=$Version", '-d', "ProductCode=$productCode", '-d', "IconPath=$icon",
+    '-d', "Payload=$app", '-d', "UninstallerPath=$uninstaller",
+    '-pdbtype', 'none', '-out', $installer, (Join-Path $PSScriptRoot 'StanPlayer.wxs'))
+Remove-Item -LiteralPath $uninstaller
 
 '解压整个 ZIP 后，双击 StanPlayer.exe。请将 app 文件夹和启动文件放在一起。',
 '把本地视频拖进窗口，或按 Ctrl+O 打开。' |

@@ -1,5 +1,5 @@
-﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="StanPlayer" Manufacturer="StanPlayer" Version="$(Version)"
+﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="StanPlayer" Manufacturer="StanPlayer" Version="$(Version)" ProductCode="$(ProductCode)"
            UpgradeCode="74253833-BFAC-4583-B169-465B9B3D7372" Scope="perUser">
     <MajorUpgrade DowngradeErrorMessage="A newer version of StanPlayer is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
@@ -7,34 +7,61 @@
     <Property Id="ARPPRODUCTICON" Value="StanPlayerIcon" />
     <Property Id="ARPHELPLINK" Value="https://github.com/stan0930/Stanplayer/releases" />
 
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLPARENT" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg"
+               Order="10" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="10" />
+    </UI>
+
+    <Property Id="INSTALLPARENT" Secure="yes" />
+    <Property Id="PREVIOUSINSTALLPARENT" Secure="yes">
+      <RegistrySearch Id="FindInstallParent" Root="HKCU" Key="Software\StanPlayer\Installer"
+                      Name="InstallParent" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="INSTALLPARENT" Value="[PREVIOUSINSTALLPARENT]" Before="CostFinalize"
+                 Sequence="both" Condition="PREVIOUSINSTALLPARENT AND NOT INSTALLPARENT" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+
     <StandardDirectory Id="LocalAppDataFolder">
-      <Directory Id="LocalPrograms" Name="Programs">
-        <Directory Id="InstallFolder" Name="StanPlayer" />
+      <Directory Id="INSTALLPARENT" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="StanPlayer" />
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
     <StandardDirectory Id="DesktopFolder" />
 
-    <ComponentGroup Id="PlayerFiles" Directory="InstallFolder">
+    <ComponentGroup Id="PlayerFiles" Directory="INSTALLFOLDER">
       <Files Include="$(Payload)\**" />
     </ComponentGroup>
 
+    <Component Id="UninstallLauncher" Directory="INSTALLFOLDER" Guid="*">
+      <File Id="UninstallExe" Name="unins.exe" Source="$(UninstallerPath)" KeyPath="yes" />
+    </Component>
+
     <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="*">
       <Shortcut Id="OpenFromStartMenu" Name="StanPlayer" Description="Open StanPlayer"
-                Target="[InstallFolder]Play.exe" WorkingDirectory="InstallFolder" Icon="StanPlayerIcon" />
+                Target="[INSTALLFOLDER]Play.exe" WorkingDirectory="INSTALLFOLDER" Icon="StanPlayerIcon" />
       <RegistryValue Root="HKCU" Key="Software\StanPlayer\Installer" Name="StartMenu" Type="integer" Value="1" KeyPath="yes" />
     </Component>
 
     <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="*">
       <Shortcut Id="OpenFromDesktop" Name="StanPlayer" Description="Open StanPlayer"
-                Target="[InstallFolder]Play.exe" WorkingDirectory="InstallFolder" Icon="StanPlayerIcon" />
+                Target="[INSTALLFOLDER]Play.exe" WorkingDirectory="INSTALLFOLDER" Icon="StanPlayerIcon" />
       <RegistryValue Root="HKCU" Key="Software\StanPlayer\Installer" Name="Desktop" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="RememberInstallFolder" Directory="INSTALLFOLDER" Guid="*" Bitness="always64">
+      <RegistryValue Root="HKCU" Key="Software\StanPlayer\Installer" Name="InstallParent"
+                     Type="string" Value="[INSTALLPARENT]" KeyPath="yes" />
     </Component>
 
     <Feature Id="StanPlayer" Title="StanPlayer">
       <ComponentGroupRef Id="PlayerFiles" />
+      <ComponentRef Id="UninstallLauncher" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="RememberInstallFolder" />
     </Feature>
   </Package>
 </Wix>
